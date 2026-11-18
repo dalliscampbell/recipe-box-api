@@ -6,10 +6,18 @@ That is the point: you will add both, lesson by lesson, in Units 2 and 3.
 """
 
 import sqlite3
+import os
 
 from flask import Flask, g, jsonify, request
-
 from werkzeug.security import generate_password_hash, check_password_hash
+
+from dotenv import load_dotenv
+load_dotenv()  # take environment variables from .env.
+
+import jwt
+from datetime import datetime, timedelta, timezone
+
+JWT_SECRET = os.environ["JWT_SECRET"]
 
 DATABASE = "recipes.db"
 
@@ -70,6 +78,21 @@ def get_recipe(recipe_id):
 
 @app.post("/recipes")
 def create_recipe():
+    auth_header = request.headers.get("Authorization")
+
+    if not auth_header or not auth_header.startswith("Bearer "):
+        return jsonify({"error": "missing or invalid authorization header"}), 401
+
+    token = auth_header[len("Bearer "):].strip()
+
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+    except Exception as e:
+        print("JWT DECODE ERROR:", repr(e))  # TEMP for debugging
+        return jsonify({"error": "invalid or expired token"}), 401
+
+    user_id = payload.get("sub")
+
     data = request.get_json(silent=True)
     if not data or not data.get("title") or not data.get("ingredients"):
         return jsonify({"error": "title and ingredients are required"}), 400
@@ -93,9 +116,25 @@ def create_recipe():
     ).fetchone()
     return jsonify(recipe_to_dict(row)), 201
 
-
 @app.patch("/recipes/<int:recipe_id>")
 def update_recipe(recipe_id):
+    # 🔐 Require and verify JWT first
+    auth_header = request.headers.get("Authorization")
+
+    if not auth_header or not auth_header.startswith("Bearer "):
+        return jsonify({"error": "missing or invalid authorization header"}), 401
+
+    token = auth_header[len("Bearer "):].strip()
+
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+    except Exception as e:
+        print("JWT DECODE ERROR (edit):", repr(e))  # optional debug
+        return jsonify({"error": "invalid or expired token"}), 401
+
+    user_id = payload.get("sub")  # verified identity; not used for ownership yet
+
+    # 🧾 your existing patch logic
     data = request.get_json(silent=True)
     if not data:
         return jsonify({"error": "a JSON body is required"}), 400
@@ -125,9 +164,24 @@ def update_recipe(recipe_id):
     ).fetchone()
     return jsonify(recipe_to_dict(row))
 
-
 @app.delete("/recipes/<int:recipe_id>")
 def delete_recipe(recipe_id):
+    # 🔐 Require and verify JWT first
+    auth_header = request.headers.get("Authorization")
+
+    if not auth_header or not auth_header.startswith("Bearer "):
+        return jsonify({"error": "missing or invalid authorization header"}), 401
+
+    token = auth_header[len("Bearer "):].strip()
+
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+    except Exception as e:
+        print("JWT DECODE ERROR (delete):", repr(e))  # optional debug
+        return jsonify({"error": "invalid or expired token"}), 401
+
+    user_id = payload.get("sub")  # verified identity; not used for ownership yet
+
     db = get_db()
     cur = db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
     db.commit()
@@ -186,7 +240,6 @@ def login():
         (username,),
     ).fetchone()
 
-    # Generic auth failure message for both "no such user" and "wrong password"
     auth_error = jsonify({"error": "invalid credentials"}), 401
 
     if user is None:
@@ -195,10 +248,19 @@ def login():
     if not check_password_hash(user["password_hash"], password):
         return auth_error
 
-    # Success: return safe identity info only
+    payload = {
+        "sub": str(user["id"]),
+        "username": user["username"],
+        "exp": datetime.now(timezone.utc) + timedelta(hours=1),
+    }
+
+    token = jwt.encode(payload, JWT_SECRET, algorithm="HS256")
+    print("LOGIN TOKEN:", token)  # TEMP for debugging
+
     return jsonify({
         "id": user["id"],
-        "username": user["username"]
+        "username": user["username"],
+        "token": token,
     }), 200
 
 if __name__ == "__main__":
