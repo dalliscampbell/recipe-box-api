@@ -87,15 +87,19 @@ def create_recipe():
 
     try:
         payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
-    except Exception as e:
-        print("JWT DECODE ERROR:", repr(e))  # TEMP for debugging
-        return jsonify({"error": "invalid or expired token"}), 401
+    except jwt.ExpiredSignatureError:
+        print("JWT DECODE ERROR (create): token expired")
+        return jsonify({"error": "token expired, please log in again"}), 401
+    except jwt.InvalidTokenError as e:
+        print("JWT DECODE ERROR (create):", repr(e))
+        return jsonify({"error": "invalid token"}), 401
 
     user_id = payload.get("sub")
 
     data = request.get_json(silent=True)
     if not data or not data.get("title") or not data.get("ingredients"):
         return jsonify({"error": "title and ingredients are required"}), 400
+
     db = get_db()
     try:
         cur = db.execute(
@@ -111,6 +115,7 @@ def create_recipe():
         db.commit()
     except sqlite3.IntegrityError:
         return jsonify({"error": "a recipe with that title already exists"}), 409
+
     row = db.execute(
         "SELECT * FROM recipes WHERE id = ?", (cur.lastrowid,)
     ).fetchone()
@@ -118,7 +123,6 @@ def create_recipe():
 
 @app.patch("/recipes/<int:recipe_id>")
 def update_recipe(recipe_id):
-    # 🔐 Require and verify JWT first
     auth_header = request.headers.get("Authorization")
 
     if not auth_header or not auth_header.startswith("Bearer "):
@@ -128,16 +132,19 @@ def update_recipe(recipe_id):
 
     try:
         payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
-    except Exception as e:
-        print("JWT DECODE ERROR (edit):", repr(e))  # optional debug
-        return jsonify({"error": "invalid or expired token"}), 401
+    except jwt.ExpiredSignatureError:
+        print("JWT DECODE ERROR (edit): token expired")
+        return jsonify({"error": "token expired, please log in again"}), 401
+    except jwt.InvalidTokenError as e:
+        print("JWT DECODE ERROR (edit):", repr(e))
+        return jsonify({"error": "invalid token"}), 401
 
-    user_id = payload.get("sub")  # verified identity; not used for ownership yet
+    user_id = payload.get("sub")  # not used for ownership yet
 
-    # 🧾 your existing patch logic
     data = request.get_json(silent=True)
     if not data:
         return jsonify({"error": "a JSON body is required"}), 400
+
     fields, values = [], []
     for column in ("title", "ingredients", "instructions"):
         if column in data:
@@ -148,6 +155,7 @@ def update_recipe(recipe_id):
         values.append(1 if data["is_public"] else 0)
     if not fields:
         return jsonify({"error": "nothing to update"}), 400
+
     values.append(recipe_id)
     db = get_db()
     try:
@@ -157,8 +165,10 @@ def update_recipe(recipe_id):
         db.commit()
     except sqlite3.IntegrityError:
         return jsonify({"error": "a recipe with that title already exists"}), 409
+
     if cur.rowcount == 0:
         return jsonify({"error": "recipe not found"}), 404
+
     row = db.execute(
         "SELECT * FROM recipes WHERE id = ?", (recipe_id,)
     ).fetchone()
@@ -166,7 +176,6 @@ def update_recipe(recipe_id):
 
 @app.delete("/recipes/<int:recipe_id>")
 def delete_recipe(recipe_id):
-    # 🔐 Require and verify JWT first
     auth_header = request.headers.get("Authorization")
 
     if not auth_header or not auth_header.startswith("Bearer "):
@@ -176,17 +185,22 @@ def delete_recipe(recipe_id):
 
     try:
         payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
-    except Exception as e:
-        print("JWT DECODE ERROR (delete):", repr(e))  # optional debug
-        return jsonify({"error": "invalid or expired token"}), 401
+    except jwt.ExpiredSignatureError:
+        print("JWT DECODE ERROR (delete): token expired")
+        return jsonify({"error": "token expired, please log in again"}), 401
+    except jwt.InvalidTokenError as e:
+        print("JWT DECODE ERROR (delete):", repr(e))
+        return jsonify({"error": "invalid token"}), 401
 
-    user_id = payload.get("sub")  # verified identity; not used for ownership yet
+    user_id = payload.get("sub")  # not used for ownership yet
 
     db = get_db()
     cur = db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
     db.commit()
+
     if cur.rowcount == 0:
         return jsonify({"error": "recipe not found"}), 404
+
     return "", 204
 
 
