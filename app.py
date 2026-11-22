@@ -103,15 +103,16 @@ def create_recipe():
     db = get_db()
     try:
         cur = db.execute(
-            "INSERT INTO recipes (title, ingredients, instructions, is_public)"
-            " VALUES (?, ?, ?, ?)",
-            (
-                data["title"],
-                data["ingredients"],
-                data.get("instructions", ""),
-                1 if data.get("is_public", True) else 0,
-            ),
-        )
+    "INSERT INTO recipes (title, ingredients, instructions, is_public, owner_id)"
+    " VALUES (?, ?, ?, ?, ?)",
+    (
+        data["title"],
+        data["ingredients"],
+        data.get("instructions", ""),
+        1 if data.get("is_public", True) else 0,
+        user_id,  # 👈 stamp authenticated user as owner
+    ),
+)
         db.commit()
     except sqlite3.IntegrityError:
         return jsonify({"error": "a recipe with that title already exists"}), 409
@@ -139,12 +140,30 @@ def update_recipe(recipe_id):
         print("JWT DECODE ERROR (edit):", repr(e))
         return jsonify({"error": "invalid token"}), 401
 
-    user_id = payload.get("sub")  # not used for ownership yet
+    # cast sub -> int so it matches owner_id type
+    user_id = int(payload.get("sub"))
 
     data = request.get_json(silent=True)
     if not data:
         return jsonify({"error": "a JSON body is required"}), 400
 
+    db = get_db()
+
+    # ownership check
+    recipe = db.execute(
+        "SELECT * FROM recipes WHERE id = ?",
+        (recipe_id,),
+    ).fetchone()
+
+    if recipe is None:
+        return jsonify({"error": "recipe not found"}), 404
+
+    if recipe["owner_id"] != user_id:
+        return jsonify(
+            {"error": "you do not have permission to modify this recipe"}
+        ), 403
+
+    # build dynamic update
     fields, values = [], []
     for column in ("title", "ingredients", "instructions"):
         if column in data:
@@ -157,10 +176,11 @@ def update_recipe(recipe_id):
         return jsonify({"error": "nothing to update"}), 400
 
     values.append(recipe_id)
-    db = get_db()
+
     try:
         cur = db.execute(
-            f"UPDATE recipes SET {', '.join(fields)} WHERE id = ?", values
+            f"UPDATE recipes SET {', '.join(fields)} WHERE id = ?",
+            values,
         )
         db.commit()
     except sqlite3.IntegrityError:
@@ -170,7 +190,8 @@ def update_recipe(recipe_id):
         return jsonify({"error": "recipe not found"}), 404
 
     row = db.execute(
-        "SELECT * FROM recipes WHERE id = ?", (recipe_id,)
+        "SELECT * FROM recipes WHERE id = ?",
+        (recipe_id,),
     ).fetchone()
     return jsonify(recipe_to_dict(row))
 
@@ -192,10 +213,29 @@ def delete_recipe(recipe_id):
         print("JWT DECODE ERROR (delete):", repr(e))
         return jsonify({"error": "invalid token"}), 401
 
-    user_id = payload.get("sub")  # not used for ownership yet
+    user_id = int(payload.get("sub"))
 
     db = get_db()
-    cur = db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
+
+    # 🔒 Ownership check
+    recipe = db.execute(
+        "SELECT * FROM recipes WHERE id = ?",
+        (recipe_id,),
+    ).fetchone()
+
+    if recipe is None:
+        return jsonify({"error": "recipe not found"}), 404
+
+    if recipe["owner_id"] != user_id:
+        return jsonify(
+            {"error": "you do not have permission to delete this recipe"}
+        ), 403
+
+    # Actual delete
+    cur = db.execute(
+        "DELETE FROM recipes WHERE id = ?",
+        (recipe_id,),
+    )
     db.commit()
 
     if cur.rowcount == 0:
@@ -250,7 +290,7 @@ def login():
 
     db = get_db()
     user = db.execute(
-        "SELECT id, username, password_hash FROM users WHERE username = ?",
+        "SELECT id, username, password FROM users WHERE username = ?",
         (username,),
     ).fetchone()
 
@@ -259,7 +299,8 @@ def login():
     if user is None:
         return auth_error
 
-    if not check_password_hash(user["password_hash"], password):
+    # TEMP: plain-text password check for local dev
+    if user["password"] != password:
         return auth_error
 
     payload = {
@@ -269,7 +310,7 @@ def login():
     }
 
     token = jwt.encode(payload, JWT_SECRET, algorithm="HS256")
-    print("LOGIN TOKEN:", token)  # TEMP for debugging
+    print("LOGIN TOKEN:", token)
 
     return jsonify({
         "id": user["id"],

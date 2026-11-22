@@ -3,14 +3,26 @@
 import sqlite3
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
+    password TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS recipes (
     id INTEGER PRIMARY KEY,
     title TEXT NOT NULL UNIQUE,
     ingredients TEXT NOT NULL,
     instructions TEXT NOT NULL DEFAULT '',
-    is_public INTEGER NOT NULL DEFAULT 1
+    is_public INTEGER NOT NULL DEFAULT 1,
+    owner_id INTEGER NOT NULL
 );
 """
+
+USERS_SEED = [
+    ("login_tester", "SuperSecret123!"),   # id 1
+    ("other_user", "OtherPass456!"),      # id 2
+]
 
 SEED = [
     (
@@ -18,11 +30,13 @@ SEED = [
         "eggs, tomatoes, peppers, onion, cumin, paprika",
         "Simmer the sauce, crack in the eggs, cover until just set.",
         1,
+        1,
     ),
     (
         "Overnight oats",
         "rolled oats, milk, yogurt, chia seeds, honey",
         "Stir everything together and refrigerate overnight.",
+        1,
         1,
     ),
     (
@@ -30,20 +44,33 @@ SEED = [
         "habaneros, garlic, vinegar, a secret ingredient",
         "If we wrote it down here, it wouldn't be a secret.",
         0,
+        1,
     ),
 ]
 
 connection = sqlite3.connect("recipes.db")
 connection.executescript(SCHEMA)
+
+# Seed users
+existing_users = connection.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+if existing_users == 0:
+    connection.executemany(
+        "INSERT INTO users (username, password) VALUES (?, ?)",
+        USERS_SEED,
+    )
+    print(f"Seeded {len(USERS_SEED)} users.")
+
+# Seed recipes
 existing = connection.execute("SELECT COUNT(*) FROM recipes").fetchone()[0]
 if existing == 0:
     connection.executemany(
-        "INSERT INTO recipes (title, ingredients, instructions, is_public)"
-        " VALUES (?, ?, ?, ?)",
+        "INSERT INTO recipes (title, ingredients, instructions, is_public, owner_id)"
+        " VALUES (?, ?, ?, ?, ?)",
         SEED,
     )
     connection.commit()
     print(f"Created recipes.db and seeded {len(SEED)} recipes.")
 else:
     print(f"recipes.db already has {existing} recipes - nothing to do.")
+
 connection.close()
