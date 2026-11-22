@@ -142,6 +142,7 @@ def update_recipe(recipe_id):
 
     # cast sub -> int so it matches owner_id type
     user_id = int(payload.get("sub"))
+    user_role = payload.get("role")
 
     data = request.get_json(silent=True)
     if not data:
@@ -149,7 +150,7 @@ def update_recipe(recipe_id):
 
     db = get_db()
 
-    # ownership check
+    # ownership / admin check
     recipe = db.execute(
         "SELECT * FROM recipes WHERE id = ?",
         (recipe_id,),
@@ -158,7 +159,7 @@ def update_recipe(recipe_id):
     if recipe is None:
         return jsonify({"error": "recipe not found"}), 404
 
-    if recipe["owner_id"] != user_id:
+    if recipe["owner_id"] != user_id and user_role != "admin":
         return jsonify(
             {"error": "you do not have permission to modify this recipe"}
         ), 403
@@ -194,6 +195,56 @@ def update_recipe(recipe_id):
         (recipe_id,),
     ).fetchone()
     return jsonify(recipe_to_dict(row))
+
+
+@app.delete("/recipes/<int:recipe_id>")
+def delete_recipe(recipe_id):
+    auth_header = request.headers.get("Authorization")
+
+    if not auth_header or not auth_header.startswith("Bearer "):
+        return jsonify({"error": "missing or invalid authorization header"}), 401
+
+    token = auth_header[len("Bearer "):].strip()
+
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+    except jwt.ExpiredSignatureError:
+        print("JWT DECODE ERROR (delete): token expired")
+        return jsonify({"error": "token expired, please log in again"}), 401
+    except jwt.InvalidTokenError as e:
+        print("JWT DECODE ERROR (delete):", repr(e))
+        return jsonify({"error": "invalid token"}), 401
+
+    user_id = int(payload.get("sub"))
+    user_role = payload.get("role")
+
+    db = get_db()
+
+    # ownership / admin check
+    recipe = db.execute(
+        "SELECT * FROM recipes WHERE id = ?",
+        (recipe_id,),
+    ).fetchone()
+
+    if recipe is None:
+        return jsonify({"error": "recipe not found"}), 404
+
+    if recipe["owner_id"] != user_id and user_role != "admin":
+        return jsonify(
+            {"error": "you do not have permission to delete this recipe"}
+        ), 403
+
+    # Actual delete
+    cur = db.execute(
+        "DELETE FROM recipes WHERE id = ?",
+        (recipe_id,),
+    )
+    db.commit()
+
+    if cur.rowcount == 0:
+        return jsonify({"error": "recipe not found"}), 404
+
+    return "", 204
 
 @app.delete("/recipes/<int:recipe_id>")
 def delete_recipe(recipe_id):
@@ -290,7 +341,7 @@ def login():
 
     db = get_db()
     user = db.execute(
-        "SELECT id, username, password FROM users WHERE username = ?",
+        "SELECT id, username, password, role FROM users WHERE username = ?",
         (username,),
     ).fetchone()
 
@@ -306,6 +357,7 @@ def login():
     payload = {
         "sub": str(user["id"]),
         "username": user["username"],
+        "role": user["role"],
         "exp": datetime.now(timezone.utc) + timedelta(hours=1),
     }
 
@@ -315,6 +367,7 @@ def login():
     return jsonify({
         "id": user["id"],
         "username": user["username"],
+        "role": user["role"],
         "token": token,
     }), 200
 

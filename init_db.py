@@ -6,7 +6,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY,
     username TEXT NOT NULL UNIQUE,
-    password TEXT NOT NULL
+    password TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'user'
 );
 
 CREATE TABLE IF NOT EXISTS recipes (
@@ -20,8 +21,9 @@ CREATE TABLE IF NOT EXISTS recipes (
 """
 
 USERS_SEED = [
-    ("login_tester", "SuperSecret123!"),   # id 1
-    ("other_user", "OtherPass456!"),      # id 2
+    ("login_tester", "SuperSecret123!", "user"),   # id 1
+    ("other_user", "OtherPass456!", "user"),       # id 2
+    ("admin_user", "AdminPass789!", "admin"),      # id 3
 ]
 
 SEED = [
@@ -55,7 +57,7 @@ connection.executescript(SCHEMA)
 existing_users = connection.execute("SELECT COUNT(*) FROM users").fetchone()[0]
 if existing_users == 0:
     connection.executemany(
-        "INSERT INTO users (username, password) VALUES (?, ?)",
+        "INSERT INTO users (username, password, role) VALUES (?, ?, ?)",
         USERS_SEED,
     )
     print(f"Seeded {len(USERS_SEED)} users.")
