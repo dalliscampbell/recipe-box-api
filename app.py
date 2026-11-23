@@ -50,6 +50,18 @@ def token_required(view_func):
 
     return wrapped
 
+def create_token(user_id, username, role):
+    payload = {
+        "sub": user_id,
+        "username": username,
+        "role": role,
+        # you can add exp later if you want token expiry
+    }
+    token = jwt.encode(payload, JWT_SECRET, algorithm="HS256")
+    if isinstance(token, bytes):
+        token = token.decode("utf-8")
+    return token
+
 app = Flask(__name__)
 
 def hash_password(password: str) -> str:
@@ -242,10 +254,7 @@ def delete_recipe(recipe_id):
 
 @app.post("/register")
 def register():
-    data = request.get_json(silent=True)
-
-    if not data:
-        return jsonify({"error": "JSON body is required"}), 400
+    data = request.get_json() or {}
 
     username = data.get("username")
     password = data.get("password")
@@ -253,24 +262,26 @@ def register():
     if not username or not password:
         return jsonify({"error": "username and password are required"}), 400
 
-    db = get_db()
+    conn = get_db()
+    cursor = conn.cursor()
 
-    try:
-        cur = db.execute(
-            "INSERT INTO users (username, password) VALUES (?, ?)",
-            (username, password),
-        )
-        db.commit()
-    except sqlite3.IntegrityError:
-        return jsonify({"error": "username already exists"}), 409
+    # check for existing username
+    cursor.execute("SELECT id FROM users WHERE username = ?", (username,))
+    existing = cursor.fetchone()
+    if existing:
+        return jsonify({"error": "username already taken"}), 409
 
-    return jsonify(
-        {
-            "id": cur.lastrowid,
-            "username": username,
-            "role": "user",
-        }
-    ), 201
+    # hash the password before storing
+    hashed_password = hash_password(password)
+
+    cursor.execute(
+        "INSERT INTO users (username, password, role) VALUES (?, ?, ?)",
+        (username, hashed_password, "user"),
+    )
+    conn.commit()
+
+    new_id = cursor.lastrowid
+    return jsonify({"id": new_id, "username": username, "role": "user"}), 201
 
 
 @app.post("/login")
@@ -283,37 +294,36 @@ def login():
     if not username or not password:
         return jsonify({"error": "username and password are required"}), 400
 
-    db = get_db()
-    user = db.execute(
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute(
         "SELECT id, username, password, role FROM users WHERE username = ?",
         (username,),
-    ).fetchone()
+    )
+    user = cursor.fetchone()
 
-    auth_error = jsonify({"error": "invalid credentials"}), 401
+    if not user:
+        return jsonify({"error": "invalid credentials"}), 401
 
-    if user is None:
-        return auth_error
+    user_id = user["id"]
+    stored_hash = user["password"]
+    role = user["role"]
 
-    # TEMP: plain-text password check for local dev
-    if user["password"] != password:
-        return auth_error
+    # check hashed password
+    if not verify_password(stored_hash, password):
+        return jsonify({"error": "invalid credentials"}), 401
 
-    payload = {
-        "sub": str(user["id"]),
-        "username": user["username"],
-        "role": user["role"],
-        "exp": datetime.now(timezone.utc) + timedelta(hours=1),
-    }
+    token = create_token(user_id=user_id, username=username, role=role)
 
-    token = jwt.encode(payload, JWT_SECRET, algorithm="HS256")
-    print("LOGIN TOKEN:", token)
-
-    return jsonify({
-        "id": user["id"],
-        "username": user["username"],
-        "role": user["role"],
-        "token": token,
-    }), 200
+    return jsonify(
+        {
+            "id": user_id,
+            "username": username,
+            "role": role,
+            "token": token,
+        }
+    ), 200
 
 if __name__ == "__main__":
     app.run(debug=True)
