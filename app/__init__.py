@@ -8,20 +8,26 @@ That is the point: you will add both, lesson by lesson, in Units 2 and 3.
 import sqlite3
 import os
 
-from flask import Flask, g, jsonify, request
+from flask import Flask, g, jsonify, request, current_app
+
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from dotenv import load_dotenv
 load_dotenv()  # take environment variables from .env.
 
 import jwt
+
 from datetime import datetime, timedelta, timezone
 
-JWT_SECRET = os.environ["JWT_SECRET"]
-
-DATABASE = "recipes.db"
-
 from functools import wraps
+
+from .config import DevelopmentConfig, TestingConfig, ProductionConfig
+
+CONFIGS = {
+    "development": DevelopmentConfig,
+    "testing": TestingConfig,
+    "production": ProductionConfig,
+}
 
 def token_required(view_func):
     @wraps(view_func)
@@ -34,7 +40,11 @@ def token_required(view_func):
         token = auth_header[len("Bearer "):].strip()
 
         try:
-            payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+            payload = jwt.decode(
+    token,
+    current_app.config["JWT_SECRET"],
+    algorithms=[current_app.config["JWT_ALGORITHM"]],
+)
         except jwt.ExpiredSignatureError:
             print("JWT DECODE ERROR: token expired")
             return jsonify({"error": "token expired, please log in again"}), 401
@@ -50,8 +60,17 @@ def token_required(view_func):
 
     return wrapped
 
-def create_app():
+def create_app(config_name: str = "development"):
     app = Flask(__name__)
+
+    # pick the right class by name and load it
+    try:
+        config_class = CONFIGS[config_name]
+    except KeyError:
+        raise ValueError(f"unknown config name: {config_name!r}")
+    app.config.from_object(config_class)
+
+    # ... teardowns, routes, return app (unchanged)
 
     @app.teardown_appcontext
     def close_connection(exception):
@@ -94,7 +113,11 @@ def create_app():
         token = auth_header[len("Bearer "):].strip()
 
         try:
-            payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+            payload = jwt.decode(
+                token,
+                current_app.config["JWT_SECRET"],
+                algorithms=[current_app.config["JWT_ALGORITHM"]]
+            )
         except jwt.ExpiredSignatureError:
             print("JWT DECODE ERROR (create): token expired")
             return jsonify({"error": "token expired, please log in again"}), 401
@@ -296,12 +319,16 @@ def create_app():
 
 def create_token(user_id, username, role):
     payload = {
-        "sub": user_id,
+        "sub": str(user_id),
         "username": username,
         "role": role,
         # you can add exp later if you want token expiry
     }
-    token = jwt.encode(payload, JWT_SECRET, algorithm="HS256")
+    token = jwt.encode(
+    payload,
+    current_app.config["JWT_SECRET"],
+    algorithm=current_app.config["JWT_ALGORITHM"],
+)
     if isinstance(token, bytes):
         token = token.decode("utf-8")
     return token
@@ -313,10 +340,9 @@ def hash_password(password: str) -> str:
 def verify_password(stored_hash: str, candidate: str) -> bool:
     return check_password_hash(stored_hash, candidate)
 
-
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(DATABASE)
+        g.db = sqlite3.connect(current_app.config["DATABASE"])
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys = ON")
     return g.db
