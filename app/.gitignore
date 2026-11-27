@@ -1,0 +1,13 @@
+# secrets / local config
+.env
+.env.*
+!.env.example
+
+# local databases
+*.db
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/

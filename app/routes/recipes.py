@@ -3,7 +3,22 @@ import sqlite3
 from flask import Blueprint, jsonify, request
 
 from ..db import get_db
+from ..models import (
+    DuplicateTitleError,
+    delete_recipe_by_id,
+    get_recipe_by_id,
+    update_recipe_fields,
+)
+from ..models import list_recipes as list_all_recipes
+from ..recipe_service import (
+    can_delete_recipe,
+    can_edit_recipe,
+    filter_visible_recipes,
+)
 from ..security import token_required
+
+# fields a client is allowed to change via PATCH
+EDITABLE_FIELDS = ("title", "ingredients", "instructions", "is_public")
 
 recipes_bp = Blueprint("recipes", __name__)
 
@@ -20,15 +35,15 @@ def recipe_to_dict(row):
 
 @recipes_bp.get("")
 def list_recipes():
-    rows = get_db().execute("SELECT * FROM recipes ORDER BY id").fetchall()
-    return jsonify([recipe_to_dict(r) for r in rows])
+    rows = list_all_recipes(get_db())
+    # viewer is anonymous for now; optional-token auth comes next
+    visible = filter_visible_recipes(rows, user_id=None, user_role=None)
+    return jsonify([recipe_to_dict(r) for r in visible])
 
 
 @recipes_bp.get("/<int:recipe_id>")
 def get_recipe(recipe_id):
-    row = get_db().execute(
-        "SELECT * FROM recipes WHERE id = ?", (recipe_id,)
-    ).fetchone()
+    row = get_recipe_by_id(get_db(), recipe_id)
     if row is None:
         return jsonify({"error": "recipe not found"}), 404
     return jsonify(recipe_to_dict(row))
@@ -75,50 +90,28 @@ def update_recipe(recipe_id):
 
     db = get_db()
 
-    # ownership / admin check
-    recipe = db.execute(
-        "SELECT * FROM recipes WHERE id = ?",
-        (recipe_id,),
-    ).fetchone()
-
+    recipe = get_recipe_by_id(db, recipe_id)
     if recipe is None:
         return jsonify({"error": "recipe not found"}), 404
 
-    if recipe["owner_id"] != request.user_id and request.user_role != "admin":
+    # ownership / admin check
+    if not can_edit_recipe(recipe, request.user_id, request.user_role):
         return jsonify(
             {"error": "you do not have permission to modify this recipe"}
         ), 403
 
-    # build dynamic update
-    fields, values = [], []
-    for column in ("title", "ingredients", "instructions"):
-        if column in data:
-            fields.append(f"{column} = ?")
-            values.append(data[column])
-    if "is_public" in data:
-        fields.append("is_public = ?")
-        values.append(1 if data["is_public"] else 0)
-    if not fields:
+    changes = {k: data[k] for k in EDITABLE_FIELDS if k in data}
+    if not changes:
         return jsonify({"error": "nothing to update"}), 400
 
-    values.append(recipe_id)
-
     try:
-        cur = db.execute(
-            f"UPDATE recipes SET {', '.join(fields)} WHERE id = ?",
-            values,
-        )
-        db.commit()
-    except sqlite3.IntegrityError:
+        row = update_recipe_fields(db, recipe_id, changes)
+    except DuplicateTitleError:
         return jsonify({"error": "a recipe with that title already exists"}), 409
 
-    if cur.rowcount == 0:
+    if row is None:
         return jsonify({"error": "recipe not found"}), 404
 
-    row = db.execute(
-        "SELECT * FROM recipes WHERE id = ?",
-        (recipe_id,),
-    ).fetchone()
     return jsonify(recipe_to_dict(row))
 
 
@@ -127,28 +120,17 @@ def update_recipe(recipe_id):
 def delete_recipe(recipe_id):
     db = get_db()
 
-    # ownership / admin check
-    recipe = db.execute(
-        "SELECT * FROM recipes WHERE id = ?",
-        (recipe_id,),
-    ).fetchone()
-
+    recipe = get_recipe_by_id(db, recipe_id)
     if recipe is None:
         return jsonify({"error": "recipe not found"}), 404
 
-    if recipe["owner_id"] != request.user_id and request.user_role != "admin":
+    # ownership / admin check
+    if not can_delete_recipe(recipe, request.user_id, request.user_role):
         return jsonify(
             {"error": "you do not have permission to delete this recipe"}
         ), 403
 
-    # Actual delete
-    cur = db.execute(
-        "DELETE FROM recipes WHERE id = ?",
-        (recipe_id,),
-    )
-    db.commit()
-
-    if cur.rowcount == 0:
+    if not delete_recipe_by_id(db, recipe_id):
         return jsonify({"error": "recipe not found"}), 404
 
     return "", 204

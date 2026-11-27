@@ -1,24 +1,17 @@
-"""Create and seed recipes.db. Run once after cloning: python init_db.py"""
+"""Seed the configured database with sample users and recipes.
+
+Usage:  python init_db.py [development|testing|production]
+
+The tables themselves are created by app.db.init_db (called from create_app),
+so the schema lives in one place. This script only adds sample data, and only
+when the tables are empty.
+"""
 
 import sqlite3
+import sys
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY,
-    username TEXT NOT NULL UNIQUE,
-    password TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'user'
-);
-
-CREATE TABLE IF NOT EXISTS recipes (
-    id INTEGER PRIMARY KEY,
-    title TEXT NOT NULL UNIQUE,
-    ingredients TEXT NOT NULL,
-    instructions TEXT NOT NULL DEFAULT '',
-    is_public INTEGER NOT NULL DEFAULT 1,
-    owner_id INTEGER NOT NULL
-);
-"""
+from app import create_app
+from app.security import hash_password
 
 USERS_SEED = [
     ("login_tester", "SuperSecret123!", "user"),   # id 1
@@ -50,29 +43,33 @@ SEED = [
     ),
 ]
 
-connection = sqlite3.connect("recipes.db")
-connection.executescript(SCHEMA)
 
-# Seed users
-existing_users = connection.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-if existing_users == 0:
-    connection.executemany(
-        "INSERT INTO users (username, password, role) VALUES (?, ?, ?)",
-        USERS_SEED,
-    )
-    print(f"Seeded {len(USERS_SEED)} users.")
+def main(config_name="development"):
+    app = create_app(config_name)  # also creates the tables
+    path = app.config["DATABASE"]
+    connection = sqlite3.connect(path)
 
-# Seed recipes
-existing = connection.execute("SELECT COUNT(*) FROM recipes").fetchone()[0]
-if existing == 0:
-    connection.executemany(
-        "INSERT INTO recipes (title, ingredients, instructions, is_public, owner_id)"
-        " VALUES (?, ?, ?, ?, ?)",
-        SEED,
-    )
+    if connection.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
+        connection.executemany(
+            "INSERT INTO users (username, password, role) VALUES (?, ?, ?)",
+            [(u, hash_password(p), r) for u, p, r in USERS_SEED],
+        )
+        print(f"Seeded {len(USERS_SEED)} users into {path}.")
+
+    existing = connection.execute("SELECT COUNT(*) FROM recipes").fetchone()[0]
+    if existing == 0:
+        connection.executemany(
+            "INSERT INTO recipes (title, ingredients, instructions, is_public, owner_id)"
+            " VALUES (?, ?, ?, ?, ?)",
+            SEED,
+        )
+        print(f"Seeded {len(SEED)} recipes into {path}.")
+    else:
+        print(f"{path} already has {existing} recipes - nothing to do.")
+
     connection.commit()
-    print(f"Created recipes.db and seeded {len(SEED)} recipes.")
-else:
-    print(f"recipes.db already has {existing} recipes - nothing to do.")
+    connection.close()
 
-connection.close()
+
+if __name__ == "__main__":
+    main(sys.argv[1] if len(sys.argv) > 1 else "development")
