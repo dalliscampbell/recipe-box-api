@@ -6,14 +6,10 @@ That is the point: you will add both, lesson by lesson, in Units 2 and 3.
 """
 
 import sqlite3
-import os
 
 from flask import Flask, g, jsonify, request, current_app
 
 from werkzeug.security import generate_password_hash, check_password_hash
-
-from dotenv import load_dotenv
-load_dotenv()  # take environment variables from .env.
 
 import jwt
 
