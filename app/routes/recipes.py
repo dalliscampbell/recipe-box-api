@@ -1,21 +1,25 @@
-import sqlite3
-
 from flask import Blueprint, jsonify, request
 
 from ..db import get_db
+from ..errors import ValidationError
+from ..extensions import db
 from ..models import (
     DuplicateTitleError,
     delete_recipe_by_id,
     get_recipe_by_id,
+    orm_get_recipe_by_id,
+    orm_list_recipes,
     update_recipe_fields,
 )
-from ..models import list_recipes as list_all_recipes
 from ..recipe_service import (
     can_delete_recipe,
     can_edit_recipe,
+    can_view_recipe,
     filter_visible_recipes,
+    get_field,
 )
-from ..security import token_required
+from ..recipe_service import create_recipe as create_new_recipe
+from ..security import optional_token, token_required
 
 # fields a client is allowed to change via PATCH
 EDITABLE_FIELDS = ("title", "ingredients", "instructions", "is_public")
@@ -25,26 +29,28 @@ recipes_bp = Blueprint("recipes", __name__)
 
 def recipe_to_dict(row):
     return {
-        "id": row["id"],
-        "title": row["title"],
-        "ingredients": row["ingredients"],
-        "instructions": row["instructions"],
-        "is_public": bool(row["is_public"]),
+        "id": get_field(row, "id"),
+        "title": get_field(row, "title"),
+        "ingredients": get_field(row, "ingredients"),
+        "instructions": get_field(row, "instructions"),
+        "is_public": bool(get_field(row, "is_public")),
     }
 
 
 @recipes_bp.get("")
+@optional_token
 def list_recipes():
-    rows = list_all_recipes(get_db())
-    # viewer is anonymous for now; optional-token auth comes next
-    visible = filter_visible_recipes(rows, user_id=None, user_role=None)
+    rows = orm_list_recipes(db.session)
+    visible = filter_visible_recipes(rows, request.user_id, request.user_role)
     return jsonify([recipe_to_dict(r) for r in visible])
 
 
 @recipes_bp.get("/<int:recipe_id>")
+@optional_token
 def get_recipe(recipe_id):
-    row = get_recipe_by_id(get_db(), recipe_id)
-    if row is None:
+    row = orm_get_recipe_by_id(db.session, recipe_id)
+    # a private recipe the viewer can't see looks exactly like a missing one
+    if row is None or not can_view_recipe(row, request.user_id, request.user_role):
         return jsonify({"error": "recipe not found"}), 404
     return jsonify(recipe_to_dict(row))
 
@@ -52,32 +58,24 @@ def get_recipe(recipe_id):
 @recipes_bp.post("")
 @token_required
 def create_recipe():
-    user_id = request.user_id
-
     data = request.get_json(silent=True)
-    if not data or not data.get("title") or not data.get("ingredients"):
-        return jsonify({"error": "title and ingredients are required"}), 400
+    if not isinstance(data, dict):
+        data = {}
 
-    db = get_db()
     try:
-        cur = db.execute(
-            "INSERT INTO recipes (title, ingredients, instructions, is_public, owner_id)"
-            " VALUES (?, ?, ?, ?, ?)",
-            (
-                data["title"],
-                data["ingredients"],
-                data.get("instructions", ""),
-                1 if data.get("is_public", True) else 0,
-                user_id,  # stamp authenticated user as owner
-            ),
+        row = create_new_recipe(
+            get_db(),
+            title=data.get("title"),
+            ingredients=data.get("ingredients"),
+            instructions=data.get("instructions", ""),
+            is_public=data.get("is_public", True),
+            owner_id=request.user_id,
         )
-        db.commit()
-    except sqlite3.IntegrityError:
+    except ValidationError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except DuplicateTitleError:
         return jsonify({"error": "a recipe with that title already exists"}), 409
 
-    row = db.execute(
-        "SELECT * FROM recipes WHERE id = ?", (cur.lastrowid,)
-    ).fetchone()
     return jsonify(recipe_to_dict(row)), 201
 
 

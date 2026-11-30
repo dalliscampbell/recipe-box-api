@@ -4,6 +4,15 @@ from dotenv import load_dotenv
 
 load_dotenv()  # read .env (searches upward from this file) into os.environ
 
+# the project root (the folder that contains app/), so relative database paths
+# mean the same file no matter where the app is launched from
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _db_path(name: str) -> str:
+    """Absolute path for a database file; absolute inputs pass through unchanged."""
+    return os.path.join(PROJECT_ROOT, name)
+
 
 def _env_bool(name: str, default: str = "false") -> bool:
     return os.getenv(name, default).strip().lower() in ("1", "true", "yes", "on")
@@ -15,18 +24,21 @@ class Config:
 
 class DevelopmentConfig(Config):
     DEBUG = _env_bool("DEBUG", "true")
-    DATABASE = os.getenv("DATABASE", "dev.db")
+    DATABASE = _db_path(os.getenv("DATABASE", "dev.db"))
+    SQLALCHEMY_DATABASE_URI = "sqlite:///" + DATABASE
     JWT_SECRET = os.environ["JWT_SECRET"]  # required: KeyError if missing
 
 
 class TestingConfig(Config):
     DEBUG = False
     TESTING = True
-    DATABASE = os.getenv("TEST_DATABASE", "test.db")
+    DATABASE = _db_path(os.getenv("TEST_DATABASE", "test.db"))
+    SQLALCHEMY_DATABASE_URI = "sqlite:///" + DATABASE
     JWT_SECRET = os.environ["JWT_SECRET"]
 
 
 class ProductionConfig(Config):
     DEBUG = False  # never driven by an env var in production
-    DATABASE = os.environ["DATABASE"]  # required in production
+    DATABASE = _db_path(os.environ["DATABASE"])  # required in production
+    SQLALCHEMY_DATABASE_URI = "sqlite:///" + DATABASE
     JWT_SECRET = os.environ["JWT_SECRET"]

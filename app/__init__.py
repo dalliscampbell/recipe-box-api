@@ -1,9 +1,12 @@
 """Recipe Box API — BE104 course skeleton."""
 
+from typing import Optional
+
 from flask import Flask, jsonify
 
 from .config import DevelopmentConfig, ProductionConfig, TestingConfig
 from .db import close_db, init_db
+from .extensions import db
 from .routes.auth import auth_bp
 from .routes.recipes import recipes_bp
 
@@ -14,7 +17,7 @@ CONFIGS = {
 }
 
 
-def create_app(config_name: str = "development"):
+def create_app(config_name: str = "development", test_config: Optional[dict] = None):
     app = Flask(__name__)
 
     # pick the right class by name and load it
@@ -23,6 +26,10 @@ def create_app(config_name: str = "development"):
     except KeyError:
         raise ValueError(f"unknown config name: {config_name!r}")
     app.config.from_object(config_class)
+    if test_config:
+        app.config.update(test_config)  # per-run overrides, e.g. a temp DATABASE
+
+    db.init_app(app)  # Flask-SQLAlchemy reads SQLALCHEMY_DATABASE_URI from config
 
     init_db(app)  # make sure the tables exist in the configured database
 

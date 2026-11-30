@@ -1,80 +1,83 @@
 from flask import Blueprint, jsonify, request
 
+from ..auth_service import (
+    InvalidCredentialsError,
+    UserNotFoundError,
+    authenticate_user,
+    get_current_user,
+    register_user,
+)
 from ..db import get_db
-from ..security import create_token, hash_password, verify_password
+from ..errors import ValidationError
+from ..models import DuplicateUsernameError
+from ..security import create_token, token_required
 
 auth_bp = Blueprint("auth", __name__)
 
 
+def _json_body():
+    """The request's JSON object, or {} if there is no usable one."""
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
 @auth_bp.post("/register")
 def register():
-    data = request.get_json() or {}
+    data = _json_body()
 
-    username = data.get("username")
-    password = data.get("password")
+    try:
+        user = register_user(
+            get_db(),
+            username=data.get("username"),
+            password=data.get("password"),
+        )
+    except ValidationError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except DuplicateUsernameError:
+        return jsonify({"error": "username already exists"}), 409
 
-    if not username or not password:
-        return jsonify({"error": "username and password are required"}), 400
-
-    conn = get_db()
-    cursor = conn.cursor()
-
-    # check for existing username
-    cursor.execute("SELECT id FROM users WHERE username = ?", (username,))
-    existing = cursor.fetchone()
-    if existing:
-        return jsonify({"error": "username already taken"}), 409
-
-    # hash the password before storing
-    hashed_password = hash_password(password)
-
-    cursor.execute(
-        "INSERT INTO users (username, password, role) VALUES (?, ?, ?)",
-        (username, hashed_password, "user"),
-    )
-    conn.commit()
-
-    new_id = cursor.lastrowid
-    return jsonify({"id": new_id, "username": username, "role": "user"}), 201
+    return jsonify(
+        {"id": user["id"], "username": user["username"], "role": user["role"]}
+    ), 201
 
 
 @auth_bp.post("/login")
 def login():
-    data = request.get_json() or {}
+    data = _json_body()
 
-    username = data.get("username")
-    password = data.get("password")
+    try:
+        user = authenticate_user(
+            get_db(),
+            username=data.get("username"),
+            password=data.get("password"),
+        )
+    except ValidationError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except InvalidCredentialsError:
+        return jsonify({"error": "invalid credentials"}), 401
 
-    if not username or not password:
-        return jsonify({"error": "username and password are required"}), 400
-
-    conn = get_db()
-    cursor = conn.cursor()
-
-    cursor.execute(
-        "SELECT id, username, password, role FROM users WHERE username = ?",
-        (username,),
+    token = create_token(
+        user_id=user["id"], username=user["username"], role=user["role"]
     )
-    user = cursor.fetchone()
-
-    if not user:
-        return jsonify({"error": "invalid credentials"}), 401
-
-    user_id = user["id"]
-    stored_hash = user["password"]
-    role = user["role"]
-
-    # check hashed password
-    if not verify_password(stored_hash, password):
-        return jsonify({"error": "invalid credentials"}), 401
-
-    token = create_token(user_id=user_id, username=username, role=role)
-
     return jsonify(
         {
-            "id": user_id,
-            "username": username,
-            "role": role,
+            "id": user["id"],
+            "username": user["username"],
+            "role": user["role"],
             "token": token,
         }
+    ), 200
+
+
+@auth_bp.get("/me")
+@token_required
+def me():
+    try:
+        user = get_current_user(get_db(), user_id=request.user_id)
+    except UserNotFoundError:
+        # valid token, but the account is gone
+        return jsonify({"error": "invalid token"}), 401
+
+    return jsonify(
+        {"id": user["id"], "username": user["username"], "role": user["role"]}
     ), 200
