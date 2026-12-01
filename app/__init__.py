@@ -5,7 +5,7 @@ from typing import Optional
 from flask import Flask, jsonify
 
 from .config import DevelopmentConfig, ProductionConfig, TestingConfig
-from .db import close_db, init_db
+from . import models  # noqa: F401  (registers User/Recipe so create_all() sees them)
 from .extensions import db
 from .routes.auth import auth_bp
 from .routes.recipes import recipes_bp
@@ -31,9 +31,8 @@ def create_app(config_name: str = "development", test_config: Optional[dict] = N
 
     db.init_app(app)  # Flask-SQLAlchemy reads SQLALCHEMY_DATABASE_URI from config
 
-    init_db(app)  # make sure the tables exist in the configured database
-
-    app.teardown_appcontext(close_db)
+    with app.app_context():
+        db.create_all()  # create any missing tables in the configured database
 
     @app.get("/")
     def hello():

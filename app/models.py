@@ -1,9 +1,11 @@
-import sqlite3
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from .extensions import db
 
+
 class User(db.Model):
-    """ORM mapping of the existing users table (the schema itself lives in app/db.py)."""
+    """ORM mapping of the existing users table (tables are created by db.create_all() in the app factory)."""
 
     __tablename__ = "users"
 
@@ -13,9 +15,8 @@ class User(db.Model):
     role = db.Column(db.Text, nullable=False, server_default="user")
 
 
-
 class Recipe(db.Model):
-    """ORM mapping of the existing recipes table (the schema itself lives in app/db.py)."""
+    """ORM mapping of the existing recipes table (tables are created by db.create_all() in the app factory)."""
 
     __tablename__ = "recipes"
 
@@ -40,123 +41,34 @@ class DuplicateUsernameError(Exception):
     """A user with that username already exists."""
 
 
-def get_recipe_by_id(db, recipe_id):
-    """Return the recipe row, or None if there is no such recipe."""
-    return db.execute(
-        "SELECT * FROM recipes WHERE id = ?",
-        (recipe_id,),
-    ).fetchone()
+def orm_get_user_by_username(session, username):
+    """Return the User (including the password hash), or None."""
+    return session.scalars(select(User).where(User.username == username)).first()
 
 
-def update_recipe_fields(db, recipe_id, changes):
-    """Apply `changes` (column -> value) to one recipe.
-
-    Returns the updated row, or None if the recipe does not exist.
-    Raises DuplicateTitleError if the new title is already taken, and
-    ValueError if `changes` is empty or names an unknown column.
-    """
-    if not changes:
-        raise ValueError("changes must not be empty")
-    unknown = set(changes) - set(RECIPE_COLUMNS)
-    if unknown:
-        raise ValueError(f"unknown recipe columns: {sorted(unknown)}")
-
-    fields, values = [], []
-    for column in RECIPE_COLUMNS:
-        if column in changes:
-            value = changes[column]
-            if column == "is_public":
-                value = 1 if value else 0  # storage encoding
-            fields.append(f"{column} = ?")
-            values.append(value)
-    values.append(recipe_id)
-
-    try:
-        cur = db.execute(
-            f"UPDATE recipes SET {', '.join(fields)} WHERE id = ?",
-            values,
-        )
-        db.commit()
-    except sqlite3.IntegrityError as exc:
-        raise DuplicateTitleError from exc
-
-    if cur.rowcount == 0:
-        return None
-    return get_recipe_by_id(db, recipe_id)
+def orm_get_user_by_id(session, user_id):
+    """Return the User (including the password hash), or None."""
+    return session.get(User, user_id)
 
 
-def delete_recipe_by_id(db, recipe_id):
-    """Delete one recipe. Returns True if a row was deleted, False if none matched."""
-    cur = db.execute(
-        "DELETE FROM recipes WHERE id = ?",
-        (recipe_id,),
-    )
-    db.commit()
-    return cur.rowcount > 0
-
-
-def list_recipes(db):
-    """Return every recipe row, ordered by id (an empty list if there are none)."""
-    return db.execute("SELECT * FROM recipes ORDER BY id").fetchall()
-
-
-def insert_recipe(db, *, title, ingredients, instructions, is_public, owner_id):
-    """Insert a recipe and return the new row.
-
-    Raises DuplicateTitleError if the title is already taken.
-    """
-    try:
-        cur = db.execute(
-            "INSERT INTO recipes (title, ingredients, instructions, is_public, owner_id)"
-            " VALUES (?, ?, ?, ?, ?)",
-            (title, ingredients, instructions, 1 if is_public else 0, owner_id),
-        )
-        db.commit()
-    except sqlite3.IntegrityError as exc:
-        if "UNIQUE constraint failed: recipes.title" in str(exc):
-            raise DuplicateTitleError from exc
-        raise  # some other constraint (e.g. NOT NULL): a caller bug, not a duplicate
-    return get_recipe_by_id(db, cur.lastrowid)
-
-
-def get_user_by_username(db, username):
-    """Return the user row (including the password hash), or None."""
-    return db.execute(
-        "SELECT id, username, password, role FROM users WHERE username = ?",
-        (username,),
-    ).fetchone()
-
-
-def get_user_by_id(db, user_id):
-    """Return the user row (including the password hash), or None."""
-    return db.execute(
-        "SELECT id, username, password, role FROM users WHERE id = ?",
-        (user_id,),
-    ).fetchone()
-
-
-def insert_user(db, *, username, password_hash, role):
-    """Insert a user and return the new row.
+def orm_insert_user(session, *, username, password_hash, role):
+    """Insert a user and return the new User.
 
     Raises DuplicateUsernameError if the username is already taken.
     """
+    user = User(username=username, password=password_hash, role=role)
+    session.add(user)  # staged: no INSERT has run yet
     try:
-        cur = db.execute(
-            "INSERT INTO users (username, password, role) VALUES (?, ?, ?)",
-            (username, password_hash, role),
-        )
-        db.commit()
-    except sqlite3.IntegrityError as exc:
-        if "UNIQUE constraint failed: users.username" in str(exc):
+        session.commit()  # the INSERT happens here; user.id is filled in afterwards
+    except IntegrityError as exc:
+        session.rollback()  # the failed session must be reset before it is reused
+        if "UNIQUE constraint failed: users.username" in str(exc.orig):
             raise DuplicateUsernameError from exc
         raise  # some other constraint (e.g. NOT NULL): a caller bug, not a duplicate
-    return db.execute(
-        "SELECT id, username, password, role FROM users WHERE id = ?",
-        (cur.lastrowid,),
-    ).fetchone()
+    return user
 
 
-# --- ORM reads (not wired into the routes yet) -------------------------------
+# --- recipes -----------------------------------------------------------------
 
 
 def orm_list_recipes(session):
@@ -167,3 +79,74 @@ def orm_list_recipes(session):
 def orm_get_recipe_by_id(session, recipe_id):
     """Return the Recipe with this id, or None if there is no such recipe."""
     return session.get(Recipe, recipe_id)
+
+
+def orm_update_recipe_fields(session, recipe_id, changes):
+    """ORM twin of update_recipe_fields: apply `changes` (column -> value).
+
+    Returns the updated Recipe, or None if the recipe does not exist.
+    Raises DuplicateTitleError if the new title is already taken, and
+    ValueError if `changes` is empty or names an unknown column.
+    """
+    if not changes:
+        raise ValueError("changes must not be empty")
+    unknown = set(changes) - set(RECIPE_COLUMNS)
+    if unknown:
+        raise ValueError(f"unknown recipe columns: {sorted(unknown)}")
+
+    recipe = session.get(Recipe, recipe_id)
+    if recipe is None:
+        return None
+
+    for column in RECIPE_COLUMNS:
+        if column in changes:
+            value = changes[column]
+            if column == "is_public":
+                value = 1 if value else 0  # storage encoding
+            setattr(recipe, column, value)
+
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        if "UNIQUE constraint failed: recipes.title" in str(exc.orig):
+            raise DuplicateTitleError from exc
+        raise
+    return recipe
+
+
+def orm_delete_recipe_by_id(session, recipe_id):
+    """Delete one recipe. Returns True if it was deleted, False if there was none."""
+    recipe = session.get(Recipe, recipe_id)
+    if recipe is None:
+        return False
+    try:
+        session.delete(recipe)  # staged: nothing is permanent yet
+        session.commit()  # now it is
+    except Exception:
+        session.rollback()  # undo the staged delete, then let the error surface
+        raise
+    return True
+
+
+def orm_insert_recipe(session, *, title, ingredients, instructions, is_public, owner_id):
+    """Insert a recipe and return the new Recipe.
+
+    Raises DuplicateTitleError if the title is already taken.
+    """
+    recipe = Recipe(
+        title=title,
+        ingredients=ingredients,
+        instructions=instructions,
+        is_public=1 if is_public else 0,
+        owner_id=owner_id,
+    )
+    session.add(recipe)  # staged: no INSERT has run yet
+    try:
+        session.commit()  # the INSERT happens here; recipe.id is filled in afterwards
+    except IntegrityError as exc:
+        session.rollback()  # the failed session must be reset before it is reused
+        if "UNIQUE constraint failed: recipes.title" in str(exc.orig):
+            raise DuplicateTitleError from exc
+        raise  # some other constraint (e.g. NOT NULL): a caller bug, not a duplicate
+    return recipe

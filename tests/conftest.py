@@ -17,7 +17,7 @@ def app(tmp_path):
     return create_app(
         "testing",
         {
-            "DATABASE": db_file,  # raw SQL layer (get_db)
+            "DATABASE": db_file,
             "SQLALCHEMY_DATABASE_URI": "sqlite:///" + db_file,  # ORM: same file
         },
     )

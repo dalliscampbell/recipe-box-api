@@ -7,10 +7,11 @@ from ..auth_service import (
     get_current_user,
     register_user,
 )
-from ..db import get_db
 from ..errors import ValidationError
+from ..extensions import db
 from ..models import DuplicateUsernameError
 from ..security import create_token, token_required
+from ..utils import get_field
 
 auth_bp = Blueprint("auth", __name__)
 
@@ -27,7 +28,7 @@ def register():
 
     try:
         user = register_user(
-            get_db(),
+            db.session,
             username=data.get("username"),
             password=data.get("password"),
         )
@@ -37,7 +38,7 @@ def register():
         return jsonify({"error": "username already exists"}), 409
 
     return jsonify(
-        {"id": user["id"], "username": user["username"], "role": user["role"]}
+        {"id": get_field(user, "id"), "username": get_field(user, "username"), "role": get_field(user, "role")}
     ), 201
 
 
@@ -47,7 +48,7 @@ def login():
 
     try:
         user = authenticate_user(
-            get_db(),
+            db.session,
             username=data.get("username"),
             password=data.get("password"),
         )
@@ -57,13 +58,13 @@ def login():
         return jsonify({"error": "invalid credentials"}), 401
 
     token = create_token(
-        user_id=user["id"], username=user["username"], role=user["role"]
+        user_id=get_field(user, "id"), username=get_field(user, "username"), role=get_field(user, "role")
     )
     return jsonify(
         {
-            "id": user["id"],
-            "username": user["username"],
-            "role": user["role"],
+            "id": get_field(user, "id"),
+            "username": get_field(user, "username"),
+            "role": get_field(user, "role"),
             "token": token,
         }
     ), 200
@@ -73,11 +74,11 @@ def login():
 @token_required
 def me():
     try:
-        user = get_current_user(get_db(), user_id=request.user_id)
+        user = get_current_user(db.session, user_id=request.user_id)
     except UserNotFoundError:
         # valid token, but the account is gone
         return jsonify({"error": "invalid token"}), 401
 
     return jsonify(
-        {"id": user["id"], "username": user["username"], "role": user["role"]}
+        {"id": get_field(user, "id"), "username": get_field(user, "username"), "role": get_field(user, "role")}
     ), 200

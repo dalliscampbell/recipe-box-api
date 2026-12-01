@@ -1,25 +1,23 @@
 from flask import Blueprint, jsonify, request
 
-from ..db import get_db
 from ..errors import ValidationError
 from ..extensions import db
 from ..models import (
     DuplicateTitleError,
-    delete_recipe_by_id,
-    get_recipe_by_id,
+    orm_delete_recipe_by_id,
     orm_get_recipe_by_id,
     orm_list_recipes,
-    update_recipe_fields,
+    orm_update_recipe_fields,
 )
 from ..recipe_service import (
     can_delete_recipe,
     can_edit_recipe,
     can_view_recipe,
     filter_visible_recipes,
-    get_field,
 )
 from ..recipe_service import create_recipe as create_new_recipe
 from ..security import optional_token, token_required
+from ..utils import get_field
 
 # fields a client is allowed to change via PATCH
 EDITABLE_FIELDS = ("title", "ingredients", "instructions", "is_public")
@@ -64,7 +62,7 @@ def create_recipe():
 
     try:
         row = create_new_recipe(
-            get_db(),
+            db.session,
             title=data.get("title"),
             ingredients=data.get("ingredients"),
             instructions=data.get("instructions", ""),
@@ -86,9 +84,7 @@ def update_recipe(recipe_id):
     if not data:
         return jsonify({"error": "a JSON body is required"}), 400
 
-    db = get_db()
-
-    recipe = get_recipe_by_id(db, recipe_id)
+    recipe = orm_get_recipe_by_id(db.session, recipe_id)
     if recipe is None:
         return jsonify({"error": "recipe not found"}), 404
 
@@ -103,7 +99,7 @@ def update_recipe(recipe_id):
         return jsonify({"error": "nothing to update"}), 400
 
     try:
-        row = update_recipe_fields(db, recipe_id, changes)
+        row = orm_update_recipe_fields(db.session, recipe_id, changes)
     except DuplicateTitleError:
         return jsonify({"error": "a recipe with that title already exists"}), 409
 
@@ -116,9 +112,7 @@ def update_recipe(recipe_id):
 @recipes_bp.delete("/<int:recipe_id>")
 @token_required
 def delete_recipe(recipe_id):
-    db = get_db()
-
-    recipe = get_recipe_by_id(db, recipe_id)
+    recipe = orm_get_recipe_by_id(db.session, recipe_id)
     if recipe is None:
         return jsonify({"error": "recipe not found"}), 404
 
@@ -128,7 +122,7 @@ def delete_recipe(recipe_id):
             {"error": "you do not have permission to delete this recipe"}
         ), 403
 
-    if not delete_recipe_by_id(db, recipe_id):
+    if not orm_delete_recipe_by_id(db.session, recipe_id):
         return jsonify({"error": "recipe not found"}), 404
 
     return "", 204
