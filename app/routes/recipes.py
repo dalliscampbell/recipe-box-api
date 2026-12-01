@@ -1,5 +1,6 @@
 from flask import Blueprint, jsonify, request
 
+from ..auth_service import UserNotFoundError, get_current_user
 from ..errors import ValidationError
 from ..extensions import db
 from ..models import (
@@ -59,6 +60,12 @@ def create_recipe():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         data = {}
+
+    try:
+        get_current_user(db.session, user_id=request.user_id)
+    except UserNotFoundError:
+        # valid token, but the account is gone
+        return jsonify({"error": "invalid token"}), 401
 
     try:
         row = create_new_recipe(

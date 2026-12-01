@@ -7,7 +7,8 @@ from .utils import get_field
 
 def can_edit_recipe(recipe, user_id, user_role):
     """A recipe may be edited by its owner or by an admin."""
-    return get_field(recipe, "owner_id") == user_id or user_role == "admin"
+    owner = getattr(recipe, "owner", None)
+    return (owner is not None and owner.id == user_id) or user_role == "admin"
 
 
 def can_delete_recipe(recipe, user_id, user_role):

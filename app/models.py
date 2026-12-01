@@ -14,6 +14,8 @@ class User(db.Model):
     password = db.Column(db.Text, nullable=False)  # holds the PBKDF2 hash
     role = db.Column(db.Text, nullable=False, server_default="user")
 
+    recipes = db.relationship("Recipe", back_populates="owner")
+
 
 class Recipe(db.Model):
     """ORM mapping of the existing recipes table (tables are created by db.create_all() in the app factory)."""
@@ -25,11 +27,17 @@ class Recipe(db.Model):
     ingredients = db.Column(db.Text, nullable=False)
     instructions = db.Column(db.Text, nullable=False, server_default="")
     is_public = db.Column(db.Integer, nullable=False, server_default="1")  # 1 = public, 0 = private
-    owner_id = db.Column(db.Integer, nullable=False)  # no FOREIGN KEY in the schema, so none here
+    owner_id = db.Column(
+        db.Integer,
+        db.ForeignKey("users.id"),
+        nullable=False,
+    )
+
+    owner = db.relationship("User", back_populates="recipes")
+
 
 # Columns this module is willing to write. The route decides which of these a
-# client may change; this is the last line of defense, because column names
-# are interpolated into the SQL string.
+# client may change; this is the last line of defense against writing others.
 RECIPE_COLUMNS = ("title", "ingredients", "instructions", "is_public")
 
 
