@@ -32,6 +32,7 @@ def recipe_to_dict(row):
         "title": get_field(row, "title"),
         "ingredients": get_field(row, "ingredients"),
         "instructions": get_field(row, "instructions"),
+        "description": get_field(row, "description"),
         "is_public": bool(get_field(row, "is_public")),
     }
 

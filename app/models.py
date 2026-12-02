@@ -5,7 +5,7 @@ from .extensions import db
 
 
 class User(db.Model):
-    """ORM mapping of the existing users table (tables are created by db.create_all() in the app factory)."""
+    """ORM mapping of the users table. The schema is managed by Flask-Migrate (see migrations/)."""
 
     __tablename__ = "users"
 
@@ -18,7 +18,7 @@ class User(db.Model):
 
 
 class Recipe(db.Model):
-    """ORM mapping of the existing recipes table (tables are created by db.create_all() in the app factory)."""
+    """ORM mapping of the recipes table. The schema is managed by Flask-Migrate (see migrations/)."""
 
     __tablename__ = "recipes"
 
@@ -26,6 +26,7 @@ class Recipe(db.Model):
     title = db.Column(db.Text, nullable=False, unique=True)
     ingredients = db.Column(db.Text, nullable=False)
     instructions = db.Column(db.Text, nullable=False, server_default="")
+    description = db.Column(db.Text, nullable=False, server_default="")  # short summary
     is_public = db.Column(db.Integer, nullable=False, server_default="1")  # 1 = public, 0 = private
     owner_id = db.Column(
         db.Integer,
