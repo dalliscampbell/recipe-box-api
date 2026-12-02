@@ -2,7 +2,7 @@ from flask import Blueprint, jsonify, request
 
 from ..auth_service import UserNotFoundError, get_current_user
 from ..errors import ValidationError
-from ..extensions import db
+from ..extensions import cache, db
 from ..models import (
     DuplicateTitleError,
     orm_delete_recipe_by_id,
@@ -19,6 +19,9 @@ from ..recipe_service import (
 from ..recipe_service import create_recipe as create_new_recipe
 from ..security import optional_token, token_required
 from ..utils import get_field
+
+# the one cache entry: the public list as an anonymous visitor sees it
+ANON_LIST_CACHE_KEY = "recipes:anonymous-list"
 
 # fields a client is allowed to change via PATCH
 EDITABLE_FIELDS = ("title", "ingredients", "instructions", "is_public")
@@ -40,9 +43,20 @@ def recipe_to_dict(row):
 @recipes_bp.get("")
 @optional_token
 def list_recipes():
+    anonymous = request.user_id is None
+
+    if anonymous:
+        cached = cache.get(ANON_LIST_CACHE_KEY)
+        if cached is not None:  # an empty list is a valid cached answer
+            return jsonify(cached)
+
     rows = orm_list_recipes(db.session)
     visible = filter_visible_recipes(rows, request.user_id, request.user_role)
-    return jsonify([recipe_to_dict(r) for r in visible])
+    payload = [recipe_to_dict(r) for r in visible]
+
+    if anonymous:
+        cache.set(ANON_LIST_CACHE_KEY, payload)  # plain dicts, not ORM objects
+    return jsonify(payload)
 
 
 @recipes_bp.get("/<int:recipe_id>")

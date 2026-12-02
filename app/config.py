@@ -20,10 +20,12 @@ def _env_bool(name: str, default: str = "false") -> bool:
 
 class Config:
     JWT_ALGORITHM = "HS256"  # shared, not a secret
+    CACHE_DEFAULT_TIMEOUT = 60  # seconds an entry stays in the cache
 
 
 class DevelopmentConfig(Config):
     DEBUG = _env_bool("DEBUG", "true")
+    CACHE_TYPE = "SimpleCache"  # in-process memory
     DATABASE = _db_path(os.getenv("DATABASE", "dev.db"))
     SQLALCHEMY_DATABASE_URI = "sqlite:///" + DATABASE
     JWT_SECRET = os.environ["JWT_SECRET"]  # required: KeyError if missing
@@ -32,6 +34,7 @@ class DevelopmentConfig(Config):
 class TestingConfig(Config):
     DEBUG = False
     TESTING = True
+    CACHE_TYPE = "NullCache"  # caches nothing, so tests can't pollute each other
     DATABASE = _db_path(os.getenv("TEST_DATABASE", "test.db"))
     SQLALCHEMY_DATABASE_URI = "sqlite:///" + DATABASE
     JWT_SECRET = os.environ["JWT_SECRET"]
@@ -39,6 +42,7 @@ class TestingConfig(Config):
 
 class ProductionConfig(Config):
     DEBUG = False  # never driven by an env var in production
+    CACHE_TYPE = "SimpleCache"  # per-process; revisit if you run several workers
     DATABASE = _db_path(os.environ["DATABASE"])  # required in production
     SQLALCHEMY_DATABASE_URI = "sqlite:///" + DATABASE
     JWT_SECRET = os.environ["JWT_SECRET"]
