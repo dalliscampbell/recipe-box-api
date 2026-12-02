@@ -6,7 +6,7 @@ from flask import Flask, jsonify
 
 from .config import DevelopmentConfig, ProductionConfig, TestingConfig
 from . import models  # noqa: F401  (registers User/Recipe so create_all() sees them)
-from .extensions import db
+from .extensions import db, migrate
 from .routes.auth import auth_bp
 from .routes.recipes import recipes_bp
 
@@ -30,9 +30,7 @@ def create_app(config_name: str = "development", test_config: Optional[dict] = N
         app.config.update(test_config)  # per-run overrides, e.g. a temp DATABASE
 
     db.init_app(app)  # Flask-SQLAlchemy reads SQLALCHEMY_DATABASE_URI from config
-
-    with app.app_context():
-        db.create_all()  # create any missing tables in the configured database
+    migrate.init_app(app, db, render_as_batch=True)  # batch mode: SQLite can't ALTER tables in place
 
     @app.get("/")
     def hello():

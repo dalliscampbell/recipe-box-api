@@ -1,5 +1,6 @@
 flask
 flask-sqlalchemy
+Flask-Migrate
 python-dotenv
 PyJWT
 pytest
