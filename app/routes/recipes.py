@@ -23,6 +23,12 @@ from ..utils import get_field
 # the one cache entry: the public list as an anonymous visitor sees it
 ANON_LIST_CACHE_KEY = "recipes:anonymous-list"
 
+
+def _invalidate_anonymous_list():
+    """Drop the cached public list. Call it only after a write has been committed."""
+    cache.delete(ANON_LIST_CACHE_KEY)
+
+
 # fields a client is allowed to change via PATCH
 EDITABLE_FIELDS = ("title", "ingredients", "instructions", "is_public")
 
@@ -96,6 +102,7 @@ def create_recipe():
     except DuplicateTitleError:
         return jsonify({"error": "a recipe with that title already exists"}), 409
 
+    _invalidate_anonymous_list()  # the new recipe may be public
     return jsonify(recipe_to_dict(row)), 201
 
 
@@ -128,6 +135,7 @@ def update_recipe(recipe_id):
     if row is None:
         return jsonify({"error": "recipe not found"}), 404
 
+    _invalidate_anonymous_list()  # title, content or is_public may have changed
     return jsonify(recipe_to_dict(row))
 
 
@@ -147,4 +155,5 @@ def delete_recipe(recipe_id):
     if not orm_delete_recipe_by_id(db.session, recipe_id):
         return jsonify({"error": "recipe not found"}), 404
 
+    _invalidate_anonymous_list()  # the recipe is gone from the list
     return "", 204

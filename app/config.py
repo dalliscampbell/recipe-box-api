@@ -21,6 +21,7 @@ def _env_bool(name: str, default: str = "false") -> bool:
 class Config:
     JWT_ALGORITHM = "HS256"  # shared, not a secret
     CACHE_DEFAULT_TIMEOUT = 60  # seconds an entry stays in the cache
+    RATELIMIT_STORAGE_URI = "memory://"  # counters live in process memory (per worker)
 
 
 class DevelopmentConfig(Config):
@@ -35,6 +36,7 @@ class TestingConfig(Config):
     DEBUG = False
     TESTING = True
     CACHE_TYPE = "NullCache"  # caches nothing, so tests can't pollute each other
+    RATELIMIT_ENABLED = False  # off by default in tests; a limiter test turns it on itself
     DATABASE = _db_path(os.getenv("TEST_DATABASE", "test.db"))
     SQLALCHEMY_DATABASE_URI = "sqlite:///" + DATABASE
     JWT_SECRET = os.environ["JWT_SECRET"]

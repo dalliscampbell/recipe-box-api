@@ -2,6 +2,7 @@ flask
 flask-sqlalchemy
 Flask-Migrate
 Flask-Caching
+Flask-Limiter
 python-dotenv
 PyJWT
 pytest
